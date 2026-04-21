@@ -1,7 +1,7 @@
 ---
 name: bilibili-lecture-notes
 description: >
-  根据B站(Bilibili)视频的BV号获取字幕，并生成结构化的教学讲义。
+  根据B站(Bilibili)视频的BV号获取字幕（支持多P视频），并生成结构化的教学讲义。
   当用户提到以下任一内容时，务必使用此skill：
   - B站视频转讲义、BV号生成讲义、bilibili字幕提取
   - 将视频内容整理成笔记/讲义/教学材料
@@ -26,6 +26,7 @@ description: >
 
 询问用户提供：
 - **BV号**：B站视频的BV标识（如 `BV1xxxxxx`）
+- **分P（可选）**：如果该BV号包含多个分P，询问用户是下载全部还是指定某个分P。
 - **Cookie（可选）**：如果视频需要登录才能查看字幕，请用户提供B站cookie中的 `SESSDATA` 字段。
 
 **如何获取SESSDATA：**
@@ -42,10 +43,14 @@ description: >
 使用本skill附带的脚本来获取字幕：
 
 ```bash
+# 下载所有分P的字幕
 python <skill-path>/scripts/fetch_bilibili_subtitle.py <BV号> [--cookie SESSDATA值]
+
+# 仅下载指定分P（从1开始计数）
+python <skill-path>/scripts/fetch_bilibili_subtitle.py <BV号> --page 2 [--cookie SESSDATA值]
 ```
 
-脚本会输出纯文本字幕内容。将脚本的输出作为后续步骤的输入。
+脚本输出 JSON，包含视频元信息和各分P的字幕（`pages` 数组），每个元素有 `page`、`page_title`、`text` 等字段。
 
 **如果脚本返回无字幕：**
 - 提示用户该视频可能没有字幕，建议换一个有字幕的视频
@@ -53,7 +58,7 @@ python <skill-path>/scripts/fetch_bilibili_subtitle.py <BV号> [--cookie SESSDAT
 
 ### 第三步：生成教学讲义
 
-将获取到的字幕纯文本作为输入，调用LLM（使用本skill的上下文）按照以下规范生成讲义。
+将脚本输出的 JSON 中所有分P的 `text` 拼接（保留分P标题作为章节分隔），或逐P处理，调用LLM按照以下规范生成讲义。若分P数量较多，可分批次生成再合并。
 
 ---
 
@@ -97,18 +102,20 @@ python <skill-path>/scripts/fetch_bilibili_subtitle.py <BV号> [--cookie SESSDAT
 
 ### 输入字幕文本
 
+以下文字来自B站视频的字幕转录，包含多个分P的内容，各分P标题已标注。请对其进行专业增强和教学优化，生成一份完整的教学讲义。
+
 ```
-[此处插入从脚本获取的字幕纯文本]
+[此处插入从脚本获取的所有分P字幕文本，用分P标题作为分隔]
 ```
 
-请直接输出优化后的讲义内容。
+请直接输出优化后的讲义内容。若分P较多，可将每个分P处理为一个章节。
 
 ---
 
 ## 输出交付
 
-将最终讲义保存为 `.md` 文件，文件名格式：`{视频标题}_讲义.md`。
+将最终讲义保存为 `.md` 文件，文件名格式：`{视频标题}_讲义.md`。若分P数量极多，可按分P保存为多个文件（如 `{视频标题}_第1P_讲义.md`）。
 
 向用户确认：
-- 讲义已生成完毕
+- 讲义已生成完毕（说明处理了多少个分P）
 - 如果有特定章节需要调整或补充，请告知

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-B站字幕获取脚本
-用法: python fetch_bilibili_subtitle.py <BV号> [--cookie SESSDATA值]
-输出: 纯文本字幕内容（stdout）
+B站字幕获取脚本（支持多P）
+用法: python fetch_bilibili_subtitle.py <BV号> [--cookie SESSDATA值] [--page N]
+输出: JSON，包含视频元信息和各分P字幕（stdout）
 """
 
 import argparse
@@ -112,14 +112,63 @@ def subtitle_json_to_text(sub_json: dict) -> str:
     return '\n\n'.join(lines)
 
 
+def fetch_page_subtitle(session, bvid, page, img_key, sub_key):
+    """获取单个分P的字幕，返回 (page_info_dict, text) 或 None。"""
+    cid = page['cid']
+    page_title = page.get('part', '')
+    page_num = page.get('page', 1)
+
+    print(f"[INFO] 正在获取第 {page_num}P: {page_title or '(无标题)'} (CID: {cid})", file=sys.stderr)
+
+    try:
+        subtitles = get_subtitles(session, bvid, cid, img_key, sub_key)
+    except Exception as e:
+        print(f"[WARN] 第 {page_num}P 获取字幕列表失败: {e}", file=sys.stderr)
+        return None
+
+    if not subtitles:
+        print(f"[WARN] 第 {page_num}P 没有可用的字幕", file=sys.stderr)
+        return None
+
+    # 优先选择中文字幕
+    selected = None
+    for sub in subtitles:
+        if sub.get('lan', '').startswith('zh') or '中文' in sub.get('lan_doc', ''):
+            selected = sub
+            break
+    if not selected:
+        selected = subtitles[0]
+
+    try:
+        sub_json = download_subtitle(session, selected['subtitle_url'])
+        text = subtitle_json_to_text(sub_json)
+    except Exception as e:
+        print(f"[WARN] 第 {page_num}P 下载字幕失败: {e}", file=sys.stderr)
+        return None
+
+    if not text.strip():
+        print(f"[WARN] 第 {page_num}P 字幕内容为空", file=sys.stderr)
+        return None
+
+    return {
+        'page': page_num,
+        'cid': cid,
+        'page_title': page_title,
+        'subtitle_lang': selected.get('lan_doc', selected.get('lan', '')),
+        'text': text
+    }
+
+
 def main():
-    parser = argparse.ArgumentParser(description='获取B站视频字幕')
+    parser = argparse.ArgumentParser(description='获取B站视频字幕（支持多P）')
     parser.add_argument('bvid', help='B站BV号，如 BV1xxxxxx')
     parser.add_argument('--cookie', default=None, help='SESSDATA cookie值（可选）')
+    parser.add_argument('--page', type=int, default=None, help='指定下载第几个分P（1开始计数，不指定则下载所有分P）')
     args = parser.parse_args()
 
     bvid = args.bvid
     sessdata = args.cookie
+    target_page = args.page
 
     session = requests.Session()
     session.headers.update({
@@ -136,48 +185,43 @@ def main():
         print(f"[ERROR] {e}", file=sys.stderr)
         sys.exit(1)
 
+    pages = info.get('pages', [])
+    if not pages:
+        # 单P视频 fallback
+        pages = [{'cid': info['cid'], 'part': info['title'], 'page': 1}]
+
     print(f"[INFO] 视频标题: {info['title']}", file=sys.stderr)
-    print(f"[INFO] BV号: {bvid}, CID: {info['cid']}", file=sys.stderr)
+    print(f"[INFO] 共 {len(pages)} 个分P", file=sys.stderr)
+
+    if target_page is not None:
+        if target_page < 1 or target_page > len(pages):
+            print(f"[ERROR] 指定的分P {target_page} 不存在，共 {len(pages)} 个分P", file=sys.stderr)
+            sys.exit(1)
+        pages = [pages[target_page - 1]]
 
     try:
         img_key, sub_key = get_wbi_keys(session)
-        subtitles = get_subtitles(session, bvid, info['cid'], img_key, sub_key)
     except Exception as e:
-        print(f"[ERROR] 获取字幕列表失败: {e}", file=sys.stderr)
+        print(f"[ERROR] 获取WBI密钥失败: {e}", file=sys.stderr)
         sys.exit(1)
 
-    if not subtitles:
-        print("[ERROR] 该视频没有可用的字幕", file=sys.stderr)
+    page_results = []
+    for page in pages:
+        result = fetch_page_subtitle(session, bvid, page, img_key, sub_key)
+        if result:
+            page_results.append(result)
+
+    if not page_results:
+        print("[ERROR] 所有分P均未获取到字幕", file=sys.stderr)
         sys.exit(1)
 
-    # 优先选择中文字幕
-    selected = None
-    for sub in subtitles:
-        if sub.get('lan', '').startswith('zh') or '中文' in sub.get('lan_doc', ''):
-            selected = sub
-            break
-    if not selected:
-        selected = subtitles[0]
-
-    print(f"[INFO] 使用字幕: {selected.get('lan_doc', selected.get('lan', 'unknown'))}", file=sys.stderr)
-
-    try:
-        sub_json = download_subtitle(session, selected['subtitle_url'])
-        text = subtitle_json_to_text(sub_json)
-    except Exception as e:
-        print(f"[ERROR] 下载字幕失败: {e}", file=sys.stderr)
-        sys.exit(1)
-
-    if not text.strip():
-        print("[ERROR] 字幕内容为空", file=sys.stderr)
-        sys.exit(1)
-
-    # 输出格式: JSON包含元信息和纯文本字幕
+    # 输出格式: JSON 包含元信息和各分P字幕
     output = {
         'bvid': bvid,
         'title': info['title'],
-        'subtitle_lang': selected.get('lan_doc', selected.get('lan', '')),
-        'text': text
+        'total_pages': len(info.get('pages', [])),
+        'fetched_pages': len(page_results),
+        'pages': page_results
     }
     print(json.dumps(output, ensure_ascii=False, indent=2))
 

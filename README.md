@@ -5,6 +5,7 @@
 ## 功能
 
 - 根据 BV 号自动获取 B站视频字幕（支持中文优先）
+- **支持多P视频**：默认下载所有分P字幕，也可指定单个分P
 - 将字幕文本转换为专业、结构化的 Markdown 教学讲义
 - 支持需要登录的视频（通过 SESSDATA Cookie）
 
@@ -31,9 +32,21 @@
 
 
 
-###  生成讲义
+### 获取字幕
 
-进入你的agent，告诉你的agent 你的b站 sessdata ，和你想要的b站bv号。
+```bash
+# 下载所有分P的字幕
+python scripts/fetch_bilibili_subtitle.py <BV号> [--cookie SESSDATA值]
+
+# 仅下载指定分P（从1开始计数）
+python scripts/fetch_bilibili_subtitle.py <BV号> --page 2 [--cookie SESSDATA值]
+```
+
+脚本输出 JSON，包含视频元信息和各分P的字幕（`pages` 数组），每个元素有 `page`、`page_title`、`text` 等字段。
+
+### 生成讲义
+
+将获取到的字幕 JSON 交给 LLM（如 Claude），按照 `SKILL.md` 中的讲义生成规范转换为 Markdown 教学讲义。若分P数量较多，可分批次生成再合并。
 
 
 ## 许可证
